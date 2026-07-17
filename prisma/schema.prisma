@@ -1,0 +1,146 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// One business owner account. Kept single-tenant per user for MVP simplicity —
+// easy to extend to multi-location later by adding a Location model.
+model User {
+  id            String        @id @default(cuid())
+  email         String        @unique
+  passwordHash  String
+  businessName  String
+  phone         String?
+  timezone      String        @default("Asia/Karachi")
+  createdAt     DateTime      @default(now())
+
+  clients       Client[]
+  staff         Staff[]
+  services      Service[]
+  appointments  Appointment[]
+  whatsappLogs  WhatsAppLog[]
+}
+
+model Client {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name          String
+  phone         String        // E.164 format, e.g. +923001234567
+  notes         String?
+  createdAt     DateTime      @default(now())
+
+  appointments  Appointment[]
+
+  @@unique([userId, phone])
+  @@index([userId])
+}
+
+model Staff {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name          String
+  active        Boolean       @default(true)
+
+  appointments  Appointment[]
+
+  @@index([userId])
+}
+
+model Service {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name          String
+  durationMins  Int           @default(30)
+  price         Decimal?      @db.Decimal(10, 2)
+  active        Boolean       @default(true)
+
+  appointments  Appointment[]
+
+  @@index([userId])
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  NO_SHOW
+  CANCELLED
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  userId          String
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  clientId        String
+  client          Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  staffId         String?
+  staff           Staff?            @relation(fields: [staffId], references: [id])
+
+  serviceId       String?
+  service         Service?          @relation(fields: [serviceId], references: [id])
+
+  startsAt        DateTime
+  endsAt          DateTime
+  status          AppointmentStatus @default(SCHEDULED)
+  notes           String?
+
+  reminder24hSent Boolean           @default(false)
+  reminder1hSent  Boolean           @default(false)
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  whatsappLogs    WhatsAppLog[]
+
+  @@index([userId, startsAt])
+  @@index([clientId])
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+// Every WhatsApp message (reminders sent, and replies received via webhook)
+// is logged here, both for audit and for building a simple conversation view later.
+model WhatsAppLog {
+  id            String            @id @default(cuid())
+  userId        String
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  appointmentId String?
+  appointment   Appointment?      @relation(fields: [appointmentId], references: [id])
+
+  direction     MessageDirection
+  toPhone       String
+  fromPhone     String?
+  body          String
+  status        MessageStatus     @default(QUEUED)
+  waMessageId   String?
+  errorMessage  String?
+
+  createdAt     DateTime          @default(now())
+
+  @@index([userId, createdAt])
+  @@index([appointmentId])
+}
